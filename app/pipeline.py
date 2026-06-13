@@ -13,6 +13,7 @@ Mỗi bước ghi log ra <job_dir>/pipeline.log để dễ debug.
 """
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 from dataclasses import dataclass
@@ -67,6 +68,9 @@ class Reconstructor:
     def _run(self, cmd: list[str], step: str) -> None:
         """Chạy một lệnh ngoài, stream output vào log. Raise nếu thất bại."""
         self._log(f"\n$ {' '.join(cmd)}\n")
+        # COLMAP dùng Qt; trên server không có màn hình phải ép chế độ offscreen
+        # nếu không một số lệnh sẽ crash vì không mở được display.
+        env = {**os.environ, "QT_QPA_PLATFORM": "offscreen"}
         try:
             proc = subprocess.run(
                 cmd,
@@ -74,6 +78,7 @@ class Reconstructor:
                 stderr=subprocess.STDOUT,
                 text=True,
                 check=False,
+                env=env,
             )
         except FileNotFoundError as exc:
             raise PipelineError(
