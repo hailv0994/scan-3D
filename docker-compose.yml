@@ -1,0 +1,25 @@
+services:
+  scan3d:
+    build: .
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./data:/data
+    environment:
+      SCAN3D_DATA_DIR: /data
+      SCAN3D_USE_GPU: "false"
+      SCAN3D_ENABLE_DENSE: "false"
+      SCAN3D_FRAMES_PER_SECOND: "2"
+      SCAN3D_MAX_FRAMES: "150"
+    restart: unless-stopped
+
+    # --- Nâng cấp lên GPU (nếu máy có NVIDIA + nvidia-container-toolkit) ---
+    # Đổi base image trong Dockerfile sang bản CUDA, rồi bỏ comment dưới đây
+    # và đặt SCAN3D_USE_GPU=true, SCAN3D_ENABLE_DENSE=true.
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: 1
+    #           capabilities: [gpu]

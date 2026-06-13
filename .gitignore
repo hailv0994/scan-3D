@@ -1,0 +1,17 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+env/
+
+# Runtime data (uploads, frames, reconstruction output)
+data/
+*.db
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/
+*.log

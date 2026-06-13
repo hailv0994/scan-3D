@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Scan-3D · Dựng mô hình 3D từ video</title>
+<style>
+  :root { --bg:#0d1117; --panel:#161b22; --border:#30363d; --accent:#2f81f7; --text:#e6edf3; --muted:#8b949e; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;
+         background:var(--bg); color:var(--text); height:100vh; display:flex; }
+  #sidebar { width:360px; min-width:360px; background:var(--panel); border-right:1px solid var(--border);
+             padding:24px; overflow-y:auto; }
+  #viewer { flex:1; position:relative; background:#05070a; }
+  h1 { font-size:20px; margin:0 0 4px; }
+  .sub { color:var(--muted); font-size:13px; margin-bottom:24px; }
+  .drop { border:2px dashed var(--border); border-radius:12px; padding:32px 16px; text-align:center;
+          cursor:pointer; transition:.15s; }
+  .drop:hover, .drop.over { border-color:var(--accent); background:rgba(47,129,247,.08); }
+  .drop input { display:none; }
+  .drop .icon { font-size:36px; }
+  button { background:var(--accent); color:#fff; border:0; border-radius:8px; padding:10px 16px;
+           font-size:14px; cursor:pointer; width:100%; margin-top:12px; }
+  button:disabled { opacity:.5; cursor:not-allowed; }
+  .bar { height:8px; background:#21262d; border-radius:6px; overflow:hidden; margin:8px 0; }
+  .bar > div { height:100%; width:0; background:var(--accent); transition:width .3s; }
+  .status { font-size:13px; color:var(--muted); }
+  .err { color:#f85149; font-size:13px; white-space:pre-wrap; }
+  .card { background:#0d1117; border:1px solid var(--border); border-radius:10px; padding:16px; margin-top:20px; }
+  .tip { font-size:12px; color:var(--muted); line-height:1.6; margin-top:20px; }
+  .tip b { color:var(--text); }
+  .row { display:flex; gap:8px; }
+  .row button { margin-top:0; }
+  .ghost { background:transparent; border:1px solid var(--border); color:var(--text); }
+  #hint { position:absolute; top:50%; left:50%; transform:translate(-50%,-50%);
+          color:var(--muted); font-size:14px; text-align:center; }
+  .badge { display:inline-block; font-size:11px; padding:2px 8px; border-radius:20px;
+           background:#21262d; color:var(--muted); margin-left:6px; }
+</style>
+</head>
+<body>
+<div id="sidebar">
+  <h1>🛰️ Scan-3D</h1>
+  <div class="sub">Dựng mô hình 3D từ video quay vật thể · COLMAP photogrammetry</div>
+
+  <label class="drop" id="drop">
+    <div class="icon">🎥</div>
+    <div id="dropText">Kéo thả hoặc bấm để chọn video</div>
+    <input type="file" id="file" accept="video/*" />
+  </label>
+  <button id="upload" disabled>Bắt đầu dựng 3D</button>
+
+  <div class="card" id="progressCard" style="display:none">
+    <div class="status" id="step">—</div>
+    <div class="bar"><div id="barFill"></div></div>
+    <div class="status" id="msg"></div>
+    <div class="err" id="err"></div>
+    <div class="row" id="resultRow" style="display:none; margin-top:12px">
+      <button class="ghost" id="download">⬇ Tải .ply</button>
+    </div>
+  </div>
+
+  <div class="tip">
+    <b>Mẹo quay video để scan đẹp:</b><br>
+    • Đi vòng quanh vật thể, giữ vật ở giữa khung hình.<br>
+    • Ánh sáng đều, tránh bóng đổ gắt và bề mặt phản chiếu/trong suốt.<br>
+    • Quay chậm, nhiều góc chồng lấn nhau (~70%).<br>
+    • Vật thể có hoa văn/chi tiết bề mặt sẽ khớp tốt hơn đồ trơn bóng.<br>
+    <span class="badge" id="modeBadge">đang tải…</span>
+  </div>
+</div>
+
+<div id="viewer">
+  <div id="hint">Mô hình 3D sẽ hiện ở đây sau khi xử lý xong.<br>Kéo để xoay · cuộn để zoom.</div>
+</div>
+
+<script type="importmap">
+{ "imports": {
+    "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+}}
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { PLYLoader } from 'three/addons/loaders/PLYLoader.js';
+
+// ---------- 3D viewer setup ----------
+const viewerEl = document.getElementById('viewer');
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x05070a);
+const camera = new THREE.PerspectiveCamera(60, viewerEl.clientWidth / viewerEl.clientHeight, 0.01, 5000);
+camera.position.set(0, 0, 5);
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(window.devicePixelRatio);
+renderer.setSize(viewerEl.clientWidth, viewerEl.clientHeight);
+viewerEl.appendChild(renderer.domElement);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+scene.add(new THREE.AxesHelper(1));
+
+let currentObject = null;
+function render() { requestAnimationFrame(render); controls.update(); renderer.render(scene, camera); }
+render();
+window.addEventListener('resize', () => {
+  camera.aspect = viewerEl.clientWidth / viewerEl.clientHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(viewerEl.clientWidth, viewerEl.clientHeight);
+});
+
+function showPointCloud(geometry) {
+  if (currentObject) { scene.remove(currentObject); currentObject.geometry?.dispose(); }
+  geometry.computeVertexNormals();
+  const hasColor = geometry.hasAttribute('color');
+  const material = new THREE.PointsMaterial({ size: 0.02, vertexColors: hasColor, color: hasColor ? 0xffffff : 0x2f81f7 });
+  const points = new THREE.Points(geometry, material);
+  // Căn giữa + fit camera vào bounding box.
+  geometry.computeBoundingBox();
+  const box = geometry.boundingBox;
+  const center = new THREE.Vector3(); box.getCenter(center);
+  points.position.sub(center);
+  const size = box.getSize(new THREE.Vector3()).length();
+  material.size = size / 400;
+  camera.position.set(0, 0, size * 0.8);
+  camera.near = size / 1000; camera.far = size * 10; camera.updateProjectionMatrix();
+  controls.target.set(0, 0, 0);
+  scene.add(points);
+  currentObject = points;
+  document.getElementById('hint').style.display = 'none';
+}
+
+function loadModel(jobId) {
+  new PLYLoader().load(`/api/jobs/${jobId}/model`, showPointCloud,
+    undefined, (e) => console.error('PLY load error', e));
+}
+
+// ---------- upload + polling ----------
+const fileInput = document.getElementById('file');
+const uploadBtn = document.getElementById('upload');
+const drop = document.getElementById('drop');
+const dropText = document.getElementById('dropText');
+let selectedFile = null;
+let pollTimer = null;
+
+function pick(f) { selectedFile = f; dropText.textContent = '🎬 ' + f.name; uploadBtn.disabled = false; }
+fileInput.addEventListener('change', e => { if (e.target.files[0]) pick(e.target.files[0]); });
+['dragover','dragenter'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add('over'); }));
+['dragleave','drop'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove('over'); }));
+drop.addEventListener('drop', e => { const f = e.dataTransfer.files[0]; if (f) pick(f); });
+
+const card = document.getElementById('progressCard');
+const barFill = document.getElementById('barFill');
+const stepEl = document.getElementById('step');
+const msgEl = document.getElementById('msg');
+const errEl = document.getElementById('err');
+const resultRow = document.getElementById('resultRow');
+
+uploadBtn.addEventListener('click', async () => {
+  if (!selectedFile) return;
+  uploadBtn.disabled = true; card.style.display = 'block'; errEl.textContent = '';
+  resultRow.style.display = 'none'; barFill.style.width = '0';
+  stepEl.textContent = 'Đang tải video lên...'; msgEl.textContent = '';
+
+  const fd = new FormData(); fd.append('video', selectedFile);
+  let res;
+  try { res = await fetch('/api/jobs', { method: 'POST', body: fd }); }
+  catch { errEl.textContent = 'Không kết nối được server.'; uploadBtn.disabled = false; return; }
+  if (!res.ok) { errEl.textContent = (await res.json()).detail || 'Upload lỗi.'; uploadBtn.disabled = false; return; }
+
+  const { job_id } = await res.json();
+  poll(job_id);
+});
+
+function poll(jobId) {
+  clearInterval(pollTimer);
+  pollTimer = setInterval(async () => {
+    let job;
+    try { job = await (await fetch(`/api/jobs/${jobId}`)).json(); } catch { return; }
+    stepEl.textContent = job.step ? `Bước: ${job.step}` : job.status;
+    barFill.style.width = Math.round((job.progress || 0) * 100) + '%';
+    msgEl.textContent = job.message || '';
+
+    if (job.status === 'done') {
+      clearInterval(pollTimer);
+      uploadBtn.disabled = false;
+      resultRow.style.display = 'flex';
+      document.getElementById('download').onclick = () => window.open(`/api/jobs/${jobId}/model`, '_blank');
+      loadModel(jobId);
+    } else if (job.status === 'error') {
+      clearInterval(pollTimer);
+      uploadBtn.disabled = false;
+      errEl.textContent = job.error || 'Có lỗi xảy ra.';
+    }
+  }, 1500);
+}
+
+// Hiển thị chế độ chạy (dense/GPU) trong badge.
+fetch('/api/health').then(r => r.json()).then(h => {
+  document.getElementById('modeBadge').textContent =
+    `${h.use_gpu ? 'GPU' : 'CPU'} · ${h.enable_dense ? 'dense' : 'sparse'} · ${h.frames_per_second} fps`;
+}).catch(() => {});
+</script>
+</body>
+</html>
